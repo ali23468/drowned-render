@@ -981,7 +981,7 @@ function B8(o) { return async () => {
   const dimX = cc => { cc.userData.parts.organs?.xrs.forEach(m => { m.material.uniforms.I.value *= .4; if (m.name === 'gills') m.material.uniforms.I.value = 0; });
     if (cc.userData.parts.muscle) cc.userData.parts.muscle.xr.material.uniforms.I.value = .45; (cc.userData.parts.skeleton?.xrs || []).forEach(m => m.material?.uniforms && (m.material.uniforms.I.value = .6)); };
   dimX(c); st.dimX = dimX;
-  if (o.m === 'dunk' || o.m === 'cocco') {   // dark throat so an open jaw never shows the hollow shell inside the head
+  if (o.throat) {   // dark throat so an open jaw never shows the hollow shell inside the head
     const J = c.userData.J, mt = mouthTip(c); const th = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshStandardMaterial({ color: 0x170d0b, roughness: .9 }));
     th.position.set((J.hinge[0] + mt[0]) / 2 - .02, J.hinge[1] + .005, 0); th.scale.set((mt[0] - J.hinge[0]) * .62, .045, .05); c.add(th); } if (o.setup) await o.setup(c, st, bedY, o);
   upd.push(t => { const k = eio(t / D);
@@ -1014,14 +1014,14 @@ S.b8s002 = B8({ id: 'b8s002', m: 'dunk', L: 4.4, look: 'xray', keepArmour: true,
   setup: () => { bloom.strength = .22; bloom.threshold = .9; },
   act: (c, t) => { const J = c.userData.J, k = 1 - eio((t - .3) / 2.4); const h = c.userData.parts.jaw_lower.holder; h.position.set(J.hinge[0] + .03 * k, J.hinge[1] - .2 * k, 0); },
   after: c => tag('Lower blade · <span class="amb">no teeth</span>', partC(c, 'jaw_lower'), 1.0, 99, [1080, 860], { dotC: '#E0A84E' }) });
-S.b8s003 = B8({ id: 'b8s003', m: 'dunk', L: 4.4, look: 'real', amp: .05, vx: .06, ry: -.2, cam: { az: 6, el: 10, d: 4.4, lx: .14, daz: 14 },
+S.b8s003 = B8({ id: 'b8s003', throat: true, m: 'dunk', L: 4.4, look: 'real', amp: .05, vx: .06, ry: -.2, cam: { az: 6, el: 10, d: 4.4, lx: .14, daz: 14 },
   act: (c, t) => { const a = .2 * ease((t - .9) / .35) * (1 - ease((t - 2.9) / .6)); pivotHead(c, a); jawOpen(c, .35 * ease((t - .95) / .3) * (1 - ease((t - 2.9) / .6))); },
   after: c => tag('Skull hinged to the <span class="amb">shoulder</span>', () => wpos(c, ...(c.userData.piv || [.26, .05])), .9, 99, [560, 170], { dotC: '#E0A84E' }) });
-S.b8s004 = B8({ id: 'b8s004', m: 'dunk', L: 4.4, look: 'real', amp: .08, vx: -.1, ry: -.35, vry: .06, kick: 'Reconstruction · blade jaws',   // was "front-on": reframed to 3/4 (<=33 deg) per the +-35 deg model rule
+S.b8s004 = B8({ id: 'b8s004', throat: true, m: 'dunk', L: 4.4, look: 'real', amp: .08, vx: -.1, ry: -.35, vry: .06, kick: 'Reconstruction · blade jaws',   // was "front-on": reframed to 3/4 (<=33 deg) per the +-35 deg model rule
   cam: { az: 30, el: 2, d: 3.4, lx: .38, dd: -.5 },
   act: (c, t) => { jawOpen(c, .32 * ease((t - 1.2) / .12) * (1 - ease((t - 2.6) / .4))); pivotHead(c, .07 * ease((t - 1.2) / .12) * (1 - ease((t - 2.6) / .4))); rig.shake = t > 1.2 && t < 1.6 ? .02 : 0; },
   after: c => tag('Blades · <span class="amb">no teeth</span>', () => wpos(c, ...mouthTip(c)), 1.5, 99, [1180, 830], { dotC: '#E0A84E' }) });
-S.b8s006 = B8({ id: 'b8s006', m: 'dunk', L: 4.4, look: 'real', amp: .03, vx: .03, ry: -.15, kick: 'Reconstruction · slow motion', cam: { az: 20, el: -4, d: 3.0, lx: .34, daz: -12 },
+S.b8s006 = B8({ id: 'b8s006', throat: true, m: 'dunk', L: 4.4, look: 'real', amp: .03, vx: .03, ry: -.15, kick: 'Reconstruction · slow motion', cam: { az: 20, el: -4, d: 3.0, lx: .34, daz: -12 },
   setup: async (c, st) => { const pr = await loadAI3D('cocco', 1.4); scene.add(pr); st.pr = pr; pr.rotation.y = Math.PI - .2; },
   act: (c, t, st) => { const a = .3 * (1 - ease((t - .8) / 2.4)); jawOpen(c, a); pivotHead(c, a * .2); c.updateMatrixWorld(true);
     const mt = wpos(c, ...mouthTip(c)); const J2 = st.pr.userData.J; st.pr.updateMatrixWorld(true); const nk = wpos(st.pr, J2.xr[0] + (J2.xr[1] - J2.xr[0]) * .7, 0);
@@ -1054,7 +1054,7 @@ S.b8s022 = B8({ id: 'b8s022', m: 'cocco', L: 2.4, look: 'real', amp: .1, vx: .05
       p.holder.position.copy(st.off[n].clone().multiplyScalar(1 - k)); if (n === 'jaw_lower') p.holder.position.add(new THREE.Vector3(J.hinge[0], J.hinge[1], 0));
       w.material.opacity = .9 * cl(k * 4) * (1 - cl((t - .3 - i * .25 - .85) / .3)); p.mesh.visible = k > .97; }); },
   after: c => { tag('Armour: <span class="amb">front half</span>', partC(c, 'thor_dorsal'), 2.4, 99, [1150, 170], { dotC: '#E0A84E' }); tag('Tail: bare', () => wpos(c, -.35, 0), 3.0, 99, [180, 820]); } });
-S.b8s024 = B8({ id: 'b8s024', m: 'cocco', L: 2.4, look: 'toX', x0: .3, keepArmour: true, inner: .3, bloom: .14, amp: .06, vx: .03, ry: -.15, kick: 'Reconstruction · x-ray', cam: { az: 16, el: -4, d: 2.2, lx: .28, dd: -.2 },
+S.b8s024 = B8({ id: 'b8s024', throat: true, m: 'cocco', L: 2.4, look: 'toX', x0: .3, keepArmour: true, inner: .3, bloom: .14, amp: .06, vx: .03, ry: -.15, kick: 'Reconstruction · x-ray', cam: { az: 16, el: -4, d: 2.2, lx: .28, dd: -.2 },
   act: (c, t) => { const a = ease((t - 1.3) / .5) * (1 - ease((t - 3.4) / .6)); pivotHead(c, .22 * a); jawOpen(c, .4 * a); },
   after: c => tag('Head tips back, jaw drops: <span class="amb">a hatch</span>', () => wpos(c, .4, 0), 1.6, 99, [700, 860], { dotC: '#E0A84E' }) });
 S.b8s027 = B8({ id: 'b8s027', m: 'cocco', L: 2.4, look: 'real', amp: .24, vx: .5, x: -1.2, ry: .05, pass: true, passT: 2.6, world: { deep: false }, cam: { az: -8, el: 4, d: 3.6, dlx: .2 } });
@@ -1063,7 +1063,7 @@ S.b8s031 = B8({ id: 'b8s031', m: 'dunk', L: 4.6, look: 'xray', keepArmour: true,
   setup: () => { bloom.strength = .18; },
   act: (c, t) => { c.userData.parts.skin.xr.material.uniforms.I.value = .35 + .15 * Math.sin(t * 4); },
   after: c => { tag('Found: <span class="amb">head + shoulder armour</span>', partC(c, 'skull_roof'), .8, 99, [1100, 170], { dotC: '#E0A84E' }); tag('Body: borrowed', () => wpos(c, -.3, 0), 1.8, 99, [160, 820]); } });
-S.b8s038 = B8({ id: 'b8s038', m: 'dunk', L: 4.6, look: 'real', amp: .1, vx: .12, ry: -.25, kick: 'Reconstruction · suction strike', cam: { az: 26, el: 0, d: 3.4, lx: .3 },
+S.b8s038 = B8({ id: 'b8s038', throat: true, m: 'dunk', L: 4.6, look: 'real', amp: .1, vx: .12, ry: -.25, kick: 'Reconstruction · suction strike', cam: { az: 26, el: 0, d: 3.4, lx: .3 },
   setup: (c) => { sucker(() => { c.updateMatrixWorld(true); return wpos(c, ...mouthTip(c)); }, { t0: 1.25 }); },
   act: (c, t) => { const a = ease((t - 1.2) / .1) * (1 - ease((t - 2.4) / .3)); jawOpen(c, .32 * a); pivotHead(c, .08 * a); rig.shake = t > 1.2 && t < 1.5 ? .015 : 0; },
   after: () => counter(f => `${Math.round(20 * f)} <span class="amb">ms</span>`, 1.2, 1.5, [1300, 180], 104) });
@@ -1170,7 +1170,7 @@ S.b8s096 = B8({ id: 'b8s096', m: 'basilo', L: 9, look: 'real', amp: .1, vx: .2, 
 S.b8s098 = B8({ id: 'b8s098', m: 'basilo', L: 9, look: 'real', amp: .45, spd: 3, vx: 1.4, x: -6, ry: .05, kick: 'Reconstruction', world: { deep: true, fog: .03 }, cam: { az: -14, el: 8, d: 11, dlx: .25, daz: 26 },
   after: () => { stamp('Real build · <span class="amb">pass</span>', 1.6); stamp('Serpent · fail', 2.6, { top: '170px', fs: 34 }); } });
 // 10 RANKING
-S.b8s101 = B8({ id: 'b8s101', m: 'dunk', L: 4.6, look: 'real', amp: .12, vx: .35, x: -1, ry: .3, vry: -.05, kick: 'Reconstruction · #2', cam: { az: -24, el: -14, d: 3.8, lx: .3, daz: 20 },
+S.b8s101 = B8({ id: 'b8s101', throat: true, m: 'dunk', L: 4.6, look: 'real', amp: .12, vx: .35, x: -1, ry: .3, vry: -.05, kick: 'Reconstruction · #2', cam: { az: -24, el: -14, d: 3.8, lx: .3, daz: 20 },
   setup: (c) => sucker(() => { c.updateMatrixWorld(true); return wpos(c, ...mouthTip(c)); }, { t0: 1.6, n: 180 }),
   act: (c, t) => { const a = ease((t - 1.55) / .1) * (1 - ease((t - 2.6) / .3)); jawOpen(c, .32 * a); pivotHead(c, .08 * a); },
   after: () => stamp('#2 · <span class="amb">Dunkleosteus</span>', .5) });
