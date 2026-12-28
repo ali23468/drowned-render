@@ -1,0 +1,98 @@
+name: render
+run-name: render ${{ inputs.tag }} (${{ inputs.page }} ${{ inputs.shot }} ${{ inputs.frames }}f x${{ inputs.chunks }})
+on:
+  workflow_dispatch:
+    inputs:
+      page:    { description: "page file in w/work/v4_upgrade/web/ (or repo path)", default: "ai3d.html", required: true }
+      shot:    { description: "shot id (used for default params and artifact names)", default: "ai3d_dunk", required: true }
+      frames:  { description: "total frames", default: "48", required: true }
+      width:   { description: "viewport width", default: "1920", required: true }
+      height:  { description: "viewport height", default: "1080", required: true }
+      params:  { description: "params JSON for the page hash; empty = {id:shot,dur:frames/24,scale}", default: "", required: false }
+      scale:   { description: "scale used only when params is empty", default: "0.6667", required: false }
+      chunks:  { description: "number of parallel runners (1-20)", default: "20", required: true }
+      tag:     { description: "unique run tag (gha.sh sets it)", default: "manual", required: true }
+      git_out: { description: "also push each chunk's JPGs to branch out/<tag>/cNN (download fallback)", type: boolean, default: true }
+permissions:
+  contents: write
+  actions: read
+concurrency: { group: "render-${{ inputs.tag }}", cancel-in-progress: false }
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      params: ${{ steps.p.outputs.params }}
+    steps:
+      - id: p
+        env: { FRAMES: "${{ inputs.frames }}", CHUNKS: "${{ inputs.chunks }}", PARAMS: "${{ inputs.params }}", SHOT: "${{ inputs.shot }}", SCALE: "${{ inputs.scale }}" }
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          n = int(os.environ["FRAMES"]); c = max(1, min(20, int(os.environ["CHUNKS"]), n))
+          b = [round(i * n / c) for i in range(c + 1)]
+          m = [{"i": i, "s": b[i], "e": b[i + 1]} for i in range(c)]
+          p = os.environ["PARAMS"].strip() or json.dumps({"id": os.environ["SHOT"], "dur": round(n / 24, 3), "scale": float(os.environ["SCALE"])})
+          json.loads(p)
+          print("matrix=" + json.dumps({"include": m}, separators=(",", ":")))
+          print("params=" + json.dumps(json.loads(p), separators=(",", ":")))
+          PY
+          cat "$GITHUB_OUTPUT"
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      PAGE: ${{ inputs.page }}
+      W: ${{ inputs.width }}
+      H: ${{ inputs.height }}
+      PARAMS: ${{ needs.plan.outputs.params }}
+      TAG: ${{ inputs.tag }}
+      S: ${{ matrix.s }}
+      E: ${{ matrix.e }}
+      CI_: ${{ matrix.i }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            node_modules
+            ~/chs
+          key: render-deps-${{ hashFiles('package.json', 'chrome-version.txt') }}
+      - name: install puppeteer-core + chrome-headless-shell
+        run: |
+          if [ ! -d node_modules/puppeteer-core ]; then npm install --no-audit --no-fund --omit=dev; fi
+          VER=$(cat chrome-version.txt)
+          if [ ! -d ~/chs/chrome-headless-shell ]; then
+            npx -y @puppeteer/browsers install "chrome-headless-shell@$VER" --path ~/chs \
+              || npx -y @puppeteer/browsers install chrome-headless-shell@stable --path ~/chs
+          fi
+          EXE=$(find ~/chs -type f -name chrome-headless-shell -perm -u+x | head -1)
+          echo "CHROME_PATH=$EXE" >> "$GITHUB_ENV"; "$EXE" --version; nproc; free -g | head -2
+      - name: render frames ${{ matrix.s }}-${{ matrix.e }}
+        run: |
+          t0=$(date +%s)
+          ./render_chunk.sh "$PAGE" "$S" "$E" "$W" "$H" "$PARAMS" out
+          echo "{\"chunk\":$CI_,\"s\":$S,\"e\":$E,\"secs\":$(( $(date +%s)-t0 )),\"cpus\":$(nproc)}" | tee out/timing_c$(printf %02d $CI_).json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f-${{ inputs.tag }}-c${{ matrix.i }}
+          path: out/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: push chunk to branch (download fallback)
+        if: ${{ inputs.git_out }}
+        run: |
+          B="out/$TAG/c$(printf %02d $CI_)"
+          cd out && git init -q -b "$B" && git add -A
+          git -c user.name=render-bot -c user.email=render-bot@users.noreply.github.com commit -qm "$B"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$B"
