@@ -21,7 +21,8 @@ const srv = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]);
   const k = Object.keys(ROOTS).find(k => u.startsWith(k));
   const f = ROOTS[k] + u.slice(k.length);
-  fs.readFile(f, (e, d) => { if (e) { if (!u.endsWith('favicon.ico')) console.error('[404]', u); r.writeHead(404); r.end(); return; }
+  fs.readFile(f, (e, d) => { if (e) { if (!u.endsWith('favicon.ico')) console.error('[404]', u);
+    if (/\.(m?js|json|html)$/.test(u)) { console.error('missing required file, aborting'); process.exit(4); } r.writeHead(404); r.end(); return; }
     r.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); r.end(d); });
 }).listen(0);
 const port = srv.address().port;
