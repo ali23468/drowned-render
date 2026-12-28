@@ -424,6 +424,7 @@ function school(o = {}) {  // distant fish school (world dressing), fogged silho
 S.world = (o = {}) => { S.base(o); if (o.silt !== false) silt(o.silt || {}); if (o.school) school(o.school); };
 
 // ---------- x-ray masks (shared uniforms per creature) ----------
+const MEDGE = { value: 1.4 };   // sphere/plane mask rim strength + armour inner-face lightening (b8: lowered per shot)
 const MASK_GL = `uniform int uMode; uniform vec3 uMA,uMB; uniform vec4 uMP; uniform float uG;
  float h12(vec2 p){p=fract(p*vec2(443.897,441.423));p+=dot(p,p.yx+19.19);return fract((p.x+p.y)*p.x);}
  float maskK(vec3 p){ if(uMode==1){ float s=dot(p,uMB)-uMP.x; return smoothstep(uMP.y,-uMP.y,s); }
@@ -474,17 +475,17 @@ async function loadAI3D(name, L, o = {}) {
   const realMat = (kind) => { const m = new THREE.MeshStandardMaterial({ map: tex, bumpMap: bump, bumpScale: kind === 'armour' ? 1.4 : .8,
       roughness: kind === 'armour' ? .86 : .58, metalness: 0, side: THREE.DoubleSide }); m.color.setScalar(o.bright ?? 1.75);
     patch(m, { swim: !top, vert, amp: 0, freq: o.freq ?? .9, spd: o.spd ?? 4.2, rim: kind === 'armour' ? .22 : .32, caust: kind === 'armour' ? .55 : .7, cs: .55 });
-    const prev = m.onBeforeCompile; m.onBeforeCompile = sh => { prev(sh); Object.assign(sh.uniforms, MU);
-      sh.fragmentShader = sh.fragmentShader.replace('uniform float uTime,uCI', MASK_GL + '\n uniform float uTime,uCI')
+    const prev = m.onBeforeCompile; m.onBeforeCompile = sh => { prev(sh); Object.assign(sh.uniforms, MU, { uEdge: MEDGE });
+      sh.fragmentShader = sh.fragmentShader.replace('uniform float uTime,uCI', MASK_GL + '\n uniform float uEdge;\n uniform float uTime,uCI')
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           { float mk=maskK(vWP); if(mk>0.002 && h12(gl_FragCoord.xy+fract(uTime*13.1)*vec2(31.7,17.3))<mk) discard; }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-          if(!gl_FrontFacing) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.74,.64),.7);   // lighter inner faces (exploded view)`)
-        .replace('#include <tonemapping_fragment>', `gl_FragColor.rgb+=vec3(.25,1.,.88)*maskEdge(vWP)*1.4;
+          ${kind === 'armour' ? 'if(!gl_FrontFacing) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.74,.64),.7*uEdge/1.4);   // lighter inner faces (exploded view)' : 'if(!gl_FrontFacing) diffuseColor.rgb*=.55;   // 2026-12-28b: no white band at flipper roots'}`)
+        .replace('#include <tonemapping_fragment>', `gl_FragColor.rgb+=vec3(.25,1.,.88)*maskEdge(vWP)*uEdge;
           #include <tonemapping_fragment>`); };
     m.customProgramCacheKey = () => 'ai3d_' + kind + (vert ? 'v' : '') + (top ? 't' : '');
     return m; };
-  const mats = { skin: realMat('skin'), armour: realMat('armour'), head: realMat('skin'), fin: realMat('skin') }; mats.fin.bumpScale = .6;
+  const mats = { skin: realMat('skin'), armour: realMat('armour'), head: realMat('skin'), fin: realMat('skin') }; mats.fin.bumpScale = .6; mats.fin.vertexColors = true;   // 2026-12-28b: darker slab sides + flipper root band
   const XCOL = { armour: [0xE8D9B0, .75, 1.5, .42], skin: [0x2EE6C5, .05, 2.2, .7], head: [0xE8D9B0, .35, 1.6, .55], fin: [0x2EE6C5, .05, 2.2, .7] };
   const setAU = (g, fixed) => { const p = g.attributes.position; const a = new Float32Array(p.count); for (let i = 0; i < p.count; i++) a[i] = fixed ?? cl(p.getX(i) + .5); g.setAttribute('aU', new THREE.BufferAttribute(a, 1)); };
   const hinge = J.hinge ? new THREE.Vector3(J.hinge[0], J.hinge[1], 0) : null;
@@ -500,7 +501,15 @@ async function loadAI3D(name, L, o = {}) {
       g = new THREE.ExtrudeGeometry(sh, { depth: p.th, bevelEnabled: true, bevelThickness: p.th * .5, bevelSize: p.th * .4, bevelSegments: 2, curveSegments: 4 });
       g.translate(0, 0, -p.th / 2);
       const pa = g.attributes.position, uv = new Float32Array(pa.count * 2);
-      for (let i = 0; i < pa.count; i++) { const [u, v] = uvOf(pa.getX(i), pa.getY(i)); uv[i * 2] = u; uv[i * 2 + 1] = v; }
+      // 2026-12-28b: side walls + bevel sampled the outline's edge pixels (white band at flipper roots) -> pull their UVs inside
+      const fcol = new Float32Array(pa.count * 3); const pyT = Math.max(...p.poly.map(q => q[1])), pyB = Math.min(...p.poly.map(q => q[1])); const na = g.attributes.normal, pcx = p.poly.reduce((s_, q) => s_ + q[0], 0) / p.poly.length, pcy = p.poly.reduce((s_, q) => s_ + q[1], 0) / p.poly.length;
+      for (let i = 0; i < pa.count; i++) { let x = pa.getX(i), y = pa.getY(i); const side = 1 - Math.min(1, Math.abs(na.getZ(i)) / .8);
+        if (side > 0) { x += (pcx - x) * .16 * side; y += (pcy - y) * .16 * side; }
+        const y0_ = pa.getY(i); if (p.limb) y = Math.min(y, pyT - (pyT - pyB) * .24);   // root band sampled the body's pale belly edge -> sample flipper texture below it
+        const [u, v] = uvOf(x, y); uv[i * 2] = u; uv[i * 2 + 1] = v;
+        const rootK = p.limb ? Math.min(1, Math.max(0, (y0_ - (pyT - (pyT - pyB) * .3)) / ((pyT - pyB) * .3))) : 0;   // 0 below the root band .. 1 at the top edge
+        const sh_ = (1 - .55 * side) * (1 - .5 * rootK); fcol[i * 3] = fcol[i * 3 + 1] = fcol[i * 3 + 2] = sh_; }
+      g.setAttribute('color', new THREE.BufferAttribute(fcol, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       // limb bones (x-ray): root = top band of the outline (below-body limbs), tip = farthest outline point
       let bones = null;
@@ -535,7 +544,7 @@ async function loadAI3D(name, L, o = {}) {
     const g = new THREE.ExtrudeGeometry(sh, { depth: .004, bevelEnabled: true, bevelThickness: .002, bevelSize: .002, bevelSegments: 1, curveSegments: 8 });
     g.translate(0, 0, -.002); g.rotateX(Math.PI / 2); g.translate(F.at[0], F.at[1], 0);
     const pa = g.attributes.position, uv = new Float32Array(pa.count * 2); for (let i = 0; i < pa.count; i++) { const [u, v] = uvOf(F.at[0] + .02, F.at[1]); uv[i * 2] = u; uv[i * 2 + 1] = v; }
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); setAU(g); g.computeBoundingSphere();
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pa.count * 3).fill(1), 3)); setAU(g); g.computeBoundingSphere();
     const holder = new THREE.Group(); holder.name = 'flukes'; const mesh = new THREE.Mesh(g, mats.fin); mesh.castShadow = true; holder.add(mesh);
     const xr = new THREE.Mesh(g, xrayMat2(0x2EE6C5, MU, { fill: .05, pw: 2.2, I: .7, vert })); holder.add(xr); xrs.push(xr); grp.add(holder);
     parts.flukes = { holder, mesh, xr, kind: 'fin', c: g.boundingSphere.center.clone() }; }
@@ -981,6 +990,11 @@ function B8(o) { return async () => {
   const dimX = cc => { cc.userData.parts.organs?.xrs.forEach(m => { m.material.uniforms.I.value *= .4; if (m.name === 'gills') m.material.uniforms.I.value = 0; });
     if (cc.userData.parts.muscle) cc.userData.parts.muscle.xr.material.uniforms.I.value = .45; (cc.userData.parts.skeleton?.xrs || []).forEach(m => m.material?.uniforms && (m.material.uniforms.I.value = .6)); };
   dimX(c); st.dimX = dimX;
+  if (o.soft) {   // 2026-12-28b: sphere-lens x-ray was a glowing dome -> quiet shell, faint rim, bones stay readable
+    MEDGE.value = .35; bloom.strength = .12; bloom.threshold = .92;
+    for (const [n, p] of Object.entries(c.userData.parts)) { const f = n === 'skeleton' ? .75 : n === 'skin' ? .22 : n === 'muscle' ? .25 : /flipper|leg|fin/.test(n) ? .5 : .35;
+      (p.xr ? [p.xr] : []).concat(p.xrs || []).forEach(m => { const u = m?.material?.uniforms; if (u?.I) u.I.value *= f; if (u?.fill && n !== 'skeleton') u.fill.value *= .5; }); } }
+  if (o.m === 'livyatan') Object.values(c.userData.mats).forEach(m => { if (m.userData.u) m.userData.u.uRim.value = .1; });   // 2026-12-28b: teal rim seams between parts
   if (o.throat) {   // dark throat so an open jaw never shows the hollow shell inside the head
     const J = c.userData.J, mt = mouthTip(c); const th = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshStandardMaterial({ color: 0x170d0b, roughness: .9 }));
     th.position.set((J.hinge[0] + mt[0]) / 2 - .02, J.hinge[1] + .005, 0); th.scale.set((mt[0] - J.hinge[0]) * .62, .045, .05); c.add(th); } if (o.setup) await o.setup(c, st, bedY, o);
@@ -1021,11 +1035,11 @@ S.b8s004 = B8({ id: 'b8s004', throat: true, m: 'dunk', L: 4.4, look: 'real', amp
   cam: { az: 30, el: 2, d: 3.4, lx: .38, dd: -.5 },
   act: (c, t) => { jawOpen(c, .32 * ease((t - 1.2) / .12) * (1 - ease((t - 2.6) / .4))); pivotHead(c, .07 * ease((t - 1.2) / .12) * (1 - ease((t - 2.6) / .4))); rig.shake = t > 1.2 && t < 1.6 ? .02 : 0; },
   after: c => tag('Blades · <span class="amb">no teeth</span>', () => wpos(c, ...mouthTip(c)), 1.5, 99, [1180, 830], { dotC: '#E0A84E' }) });
-S.b8s006 = B8({ id: 'b8s006', throat: true, m: 'dunk', L: 4.4, look: 'real', amp: .03, vx: .03, ry: -.15, kick: 'Reconstruction · slow motion', cam: { az: 20, el: -4, d: 3.0, lx: .34, daz: -12 },
-  setup: async (c, st) => { const pr = await loadAI3D('cocco', 1.4); scene.add(pr); st.pr = pr; pr.rotation.y = Math.PI - .2; },
+S.b8s006 = B8({ id: 'b8s006', throat: true, m: 'dunk', L: 4.4, look: 'real', amp: .03, vx: .03, ry: -.15, kick: 'Reconstruction · slow motion', cam: { az: 18, el: -4, d: 3.2, lx: .42, daz: -10 },
+  setup: async (c, st) => { MEDGE.value = 0; const pr = await loadAI3D('cocco', 1.5); scene.add(pr); st.pr = pr; guard(pr, 'cocco_prey'); },   // 2026-12-28b: prey flees ahead, same side view (was reversed + dark spear)
   act: (c, t, st) => { const a = .3 * (1 - ease((t - .8) / 2.4)); jawOpen(c, a); pivotHead(c, a * .2); c.updateMatrixWorld(true);
-    const mt = wpos(c, ...mouthTip(c)); const J2 = st.pr.userData.J; st.pr.updateMatrixWorld(true); const nk = wpos(st.pr, J2.xr[0] + (J2.xr[1] - J2.xr[0]) * .7, 0);
-    st.pr.position.add(mt.clone().add(new THREE.Vector3(-.15, -.03, .05)).sub(nk)); swimAI(st.pr, t, { amp: .04, spd: 1.5 }); setLook(st.pr, 0, 0); },
+    st.pr.rotation.y = c.rotation.y + .08; const mt = wpos(c, ...mouthTip(c)); const J2 = st.pr.userData.J; st.pr.updateMatrixWorld(true); const nk = wpos(st.pr, J2.xr[0] + .02, 0);
+    st.pr.position.add(mt.clone().add(new THREE.Vector3(-.02 + .03 * Math.sin(t * 1.7), .02 - .04 * ease((t - .8) / 2.4), -.12)).sub(nk)); swimAI(st.pr, t, { amp: .07, spd: 3 }); setLook(st.pr, 0, 0); },
   after: c => tag('Blade shears <span class="amb">armour</span>', () => wpos(c, ...mouthTip(c)), 2.4, 99, [1150, 840], { dotC: '#E0A84E' }) });
 // 02 TRILOBITE (top-view model: camera within 35 deg of straight down)
 S.b8s011 = B8({ id: 'b8s011', m: 'trilo', L: 3.2, top: true, look: 'real', amp: 0, vx: 0, vry: .04, ry: .3, kick: 'Reconstruction · build 1', world: { deep: false, school: false },
@@ -1067,21 +1081,22 @@ S.b8s038 = B8({ id: 'b8s038', throat: true, m: 'dunk', L: 4.6, look: 'real', amp
   setup: (c) => { sucker(() => { c.updateMatrixWorld(true); return wpos(c, ...mouthTip(c)); }, { t0: 1.25 }); },
   act: (c, t) => { const a = ease((t - 1.2) / .1) * (1 - ease((t - 2.4) / .3)); jawOpen(c, .32 * a); pivotHead(c, .08 * a); rig.shake = t > 1.2 && t < 1.5 ? .015 : 0; },
   after: () => counter(f => `${Math.round(20 * f)} <span class="amb">ms</span>`, 1.2, 1.5, [1300, 180], 104) });
-S.b8s040 = B8({ id: 'b8s040', m: 'dunk', L: 4.4, look: 'xray', keepArmour: true, inner: .2, amber: true, amp: .03, vx: .02, ry: -.1, kick: 'Reconstruction · blade wear', cam: { az: 12, el: -8, d: 2.4, lx: .38 },
-  setup: () => { bloom.strength = .2; bloom.threshold = .9; },
-  act: (c, t) => { const J = c.userData.J, s = ease((t - .5) / 1) * (1 - ease((t - 3.2) / .8)); c.userData.parts.jaw_lower.holder.position.set(J.hinge[0] + .02 * s, J.hinge[1] - .12 * s, 0);
-    const rs = c.userData.parts.rostral?.holder; if (rs) rs.position.y = .05 * s; },
+S.b8s040 = B8({ id: 'b8s040', throat: true, m: 'dunk', L: 4.4, look: 'real', amber: true, amp: .03, vx: .02, ry: -.1, kick: 'Reconstruction · blade wear', cam: { az: 14, el: -6, d: 2.5, lx: .36, dd: -.2 },
+  setup: () => { MEDGE.value = 0; },   // 2026-12-28b: was x-ray (white inner jaw shell); real look, no light inner faces
+  act: (c, t) => { const s = .5 + .5 * Math.sin((t - .6) * 3.4); jawOpen(c, .1 * ease((t - .4) / .5) * s); },
   after: c => tag('Wear keeps the edge <span class="amb">sharp</span>', partC(c, 'jaw_lower'), 1.4, 99, [1050, 860], { dotC: '#E0A84E' }) });
 S.b8s043 = B8({ id: 'b8s043', m: 'dunk', L: 4.6, look: 'real', amp: .22, vx: .7, x: -2.2, ry: .1, pass: 'Swim test · <span class="amb">pass</span> · not #1', passT: 2.4, cam: { az: -20, el: 8, d: 5.0, daz: 30 } });
 // 05 THALATTOSAUR (Gunakadeit-type, needle snout)
 S.b8s045 = B8({ id: 'b8s045', m: 'thalatto', L: 3.6, look: 'fromX', x0: 1.6, inner: .45, amp: 0, vx: .1, ry: -.08, kick: 'Reconstruction · skeleton first', cam: { az: 10, el: 6, d: 3.0, daz: -8 },
   act: (c, t) => swimAI(c, t, { amp: .32 * ease((t - 2.2) / 1.2), spd: 6 }) });
-S.b8s047 = B8({ id: 'b8s047', m: 'thalatto', L: 3.6, look: 'real', amp: .05, vx: .03, ry: -.12, kick: 'Reconstruction · x-ray', cam: { az: 20, el: 4, d: 2.0, lx: .38, dd: -.2 },
-  act: (c, t) => { const k = ease((t - .4) / .6); if (k > .002) setMask(c, 'sphere', { A: wpos(c, .42, 0), p0: .9 * k, p1: .2 }); },
+S.b8s047 = B8({ id: 'b8s047', soft: true, m: 'thalatto', L: 3.6, look: 'real', amp: .05, vx: .03, ry: -.12, kick: 'Reconstruction · x-ray', cam: { az: 20, el: 4, d: 2.0, lx: .38, dd: -.2 },
+  act: (c, t) => { const k = ease((t - .4) / .6); if (k > .002) setMask(c, 'sphere', { A: wpos(c, .42, 0), p0: .9 * k, p1: .08 }); },
   after: c => tag('Toothless <span class="amb">needle tip</span>', () => wpos(c, ...mouthTip(c)), 1.2, 99, [1150, 820], { dotC: '#E0A84E' }) });
 S.b8s049 = B8({ id: 'b8s049', m: 'thalatto', L: 3.6, look: 'real', amp: .1, vx: 0, ry: 0, kick: 'Reconstruction', world: { deep: false }, cam: { az: 14, el: 8, d: 2.6, lx: .3 },
-  setup: (c, st) => { const m = patch(new THREE.MeshStandardMaterial({ color: 0x4a524c, roughness: .9 }), { caust: .6 });
-    st.r1 = new THREE.Mesh(new THREE.DodecahedronGeometry(.2, 1), m); st.r2 = new THREE.Mesh(new THREE.DodecahedronGeometry(.18, 1), m); st.r1.scale.set(1, 1.2, .8); st.r2.scale.set(.9, 1.3, .8); scene.add(st.r1, st.r2); },
+  setup: (c, st) => { const m = patch(new THREE.MeshStandardMaterial({ color: 0x7c8676, roughness: .9, emissive: 0x16211e, emissiveIntensity: 1 }), { caust: 1.0, rim: .2 });   // 2026-12-28b: lit reef rock, was black blobs
+    const rock = (r, sd) => { let g = new THREE.IcosahedronGeometry(r, 4); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g); const pa = g.attributes.position, v = new THREE.Vector3();
+      for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i); const n = fbm2(v.x * 7 + sd, v.y * 7 + v.z * 5) + .35 * fbm2(v.x * 31 + sd, v.z * 31 - v.y * 17); v.multiplyScalar(.55 + .75 * n); v.y *= 1.1; pa.setXYZ(i, v.x, v.y, v.z); } g.computeVertexNormals(); return new THREE.Mesh(g, m); };
+    st.r1 = rock(.2, 3); st.r2 = rock(.18, 41); st.r1.scale.set(1, 1.2, .8); st.r2.scale.set(.9, 1.3, .8); scene.add(st.r1, st.r2); },
   act: (c, t, st) => { c.updateMatrixWorld(true); const tip0 = wpos(c, ...mouthTip(c)); const k = ease((t - .6) / 1.4) * (1 - ease((t - 3.4) / .9));
     c.position.x = -.2 + .45 * k; c.updateMatrixWorld(true); const g = tip0.clone().add(new THREE.Vector3(.3, 0, 0));
     st.r1.position.set(g.x - .1, g.y + .22, g.z - .2); st.r2.position.set(g.x - .12, g.y - .21, g.z - .18); jawOpen(c, .12 * ease((t - 2.2) / .2) * (1 - ease((t - 2.7) / .2))); } });
@@ -1093,9 +1108,8 @@ S.b8s054 = B8({ id: 'b8s054', m: 'ichthy', L: 4.8, look: 'real', amp: 0, vx: .05
   act: (c, t) => { const s = eio((t - .2) / 2.6); setMask(c, 'plane', { B: new THREE.Vector3(1, 0, 0).transformDirection(c.matrixWorld).negate(), p0: -(wpos(c, .55, 0).x - 1.2 * c.userData.L * s), p1: .25 });
     swimAI(c, t, { amp: 0, bend: 0 }); c.rotation.z = 0; },
   after: c => tag('Spine bends <span class="amb">down</span> into the tail', () => wpos(c, -.42, -.05), 2.4, 99, [150, 820], { dotC: '#E0A84E' }) });
-S.b8s055 = B8({ id: 'b8s055', m: 'ichthy', L: 4.8, look: 'real', amp: .06, vx: .04, ry: -.1, kick: 'Reconstruction · x-ray', cam: { az: 6, el: -14, d: 2.6, lx: .12, ly: -.08, dd: -.3 },
-  setup: () => { bloom.strength = .25; },
-  act: (c, t) => { const k = ease((t - .4) / .7); const f = c.userData.parts.flipper_front_L; if (f && k > .002) setMask(c, 'sphere', { A: f.holder.localToWorld(f.c.clone()), p0: .55 * k, p1: .12 }); },
+S.b8s055 = B8({ id: 'b8s055', soft: true, m: 'ichthy', L: 4.8, look: 'real', amp: .06, vx: .04, ry: -.1, kick: 'Reconstruction · x-ray', cam: { az: 6, el: -14, d: 2.6, lx: .12, ly: -.08, dd: -.3 },
+  act: (c, t) => { const k = ease((t - .4) / .7); const f = c.userData.parts.flipper_front_L; if (f && k > .002) setMask(c, 'sphere', { A: f.holder.localToWorld(f.c.clone()), p0: .55 * k, p1: .05 }); },
   after: c => tag('Fingers <span class="amb">packed</span> into a paddle', partC(c, 'flipper_front_L'), 1.3, 99, [1100, 860], { dotC: '#E0A84E' }) });
 S.b8s061 = B8({ id: 'b8s061', m: 'ichthy', L: 4.8, look: 'real', amp: .04, vx: .02, ry: -.1, kick: 'Reconstruction', world: { deep: true }, cam: { az: 22, el: 4, d: 1.3, lx: .3, ly: .03, dd: -.2 },
   setup: (c, st, _b, o) => { const J = c.userData.J; o.cam.lx = J.eye[0] - .02; o.cam.ly = J.eye[1]; const g = new THREE.Group(); for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2;
@@ -1110,8 +1124,8 @@ S.b8s063 = B8({ id: 'b8s063', m: 'ichthy', L: 4.8, look: 'real', amp: .34, spd: 
 // 07 DORUDON
 S.b8s066 = B8({ id: 'b8s066', m: 'dorudon', L: 5.0, look: 'fromX', x0: 2.2, inner: .45, amp: .02, vx: .05, ry: -.05, kick: 'Reconstruction · skeleton first', cam: { az: 10, el: 8, d: 5.6, daz: -10 },
   act: (c, t) => { const sk = c.userData.parts.skeleton.holder; sk.children.forEach((m, i) => { m.visible = true; }); sk.scale.x = .3 + .7 * eio((t - .1) / 1.8); sk.position.x = .2 * (1 - eio((t - .1) / 1.8)); } });
-S.b8s069 = B8({ id: 'b8s069', m: 'dorudon', L: 5.0, look: 'real', amp: .08, vx: .05, ry: -.08, kick: 'Reconstruction · x-ray', cam: { az: 6, el: -10, d: 2.8, lx: -.12, ly: -.05 },
-  act: (c, t) => { const k = ease((t - .3) / .6); const l = c.userData.parts.hind_leg_L; if (l && k > .002) setMask(c, 'sphere', { A: l.holder.localToWorld(l.c.clone()), p0: .5 * k, p1: .1 }); },
+S.b8s069 = B8({ id: 'b8s069', soft: true, m: 'dorudon', L: 5.0, look: 'real', amp: .08, vx: .05, ry: -.08, kick: 'Reconstruction · x-ray', cam: { az: 6, el: -10, d: 2.8, lx: -.12, ly: -.05 },
+  act: (c, t) => { const k = ease((t - .3) / .6); const l = c.userData.parts.hind_leg_L; if (l && k > .002) setMask(c, 'sphere', { A: l.holder.localToWorld(l.c.clone()), p0: .5 * k, p1: .05 }); },
   after: c => tag('Knees and toes · <span class="amb">useless</span>', partC(c, 'hind_leg_L'), 1.0, 99, [700, 860], { dotC: '#E0A84E' }) });
 S.b8s073 = B8({ id: 'b8s073', m: 'basilo', L: 9, look: 'real', amp: 0, vx: 0, ry: -.05, vry: .01, kick: 'Reconstruction · stomach contents', world: { deep: true, fog: .03 }, cam: { az: 8, el: 4, d: 6.5, lx: .05, dd: -1.2 },
   setup: (c, st) => { Object.values(c.userData.parts).forEach(p => { if (p.mesh) p.mesh.visible = false; (p.extra || []).forEach(m => m.visible = false); });
@@ -1134,7 +1148,7 @@ S.b8s078 = B8({ id: 'b8s078', m: 'livyatan', L: 6, look: 'real', amp: .04, vx: .
   act: (c, t) => { setLook(c, 1, .3); partLook(c, ['skull', 'jaw_lower', 'eye_L', 'eye_R'], 0);
     const k = eio((t - .3) / 2.2); ['skin', 'flipper_L', 'flipper_R', 'flukes', 'skeleton'].forEach(n => { const h = c.userData.parts[n]?.holder; if (h) h.position.x = -.45 * (1 - k); }); },
   after: c => { tag('Skull: <span class="amb">real</span>', partC(c, 'skull'), 1.6, 99, [1250, 180], { dotC: '#E0A84E' }); tag('Body: sperm whale (borrowed)', () => wpos(c, -.25, 0), 2.4, 99, [150, 830]); } });
-S.b8s082 = B8({ id: 'b8s082', m: 'livyatan', L: 6, look: 'real', amp: .03, vx: .02, ry: -.12, kick: 'Reconstruction · bite', cam: { az: 22, el: -4, d: 2.6, lx: .38, dd: -.3 },
+S.b8s082 = B8({ id: 'b8s082', throat: true, m: 'livyatan', L: 6, look: 'real', amp: .03, vx: .02, ry: -.12, kick: 'Reconstruction · bite', cam: { az: 22, el: -4, d: 2.6, lx: .38, dd: -.3 },
   act: (c, t) => { const a = .3 * (1 - ease((t - 1.2) / 1.8)) + .3 * ease((t - 3.8) / .6); jawOpen(c, a); },
   after: c => { tag('Teeth <span class="amb">top and bottom</span>', () => wpos(c, ...mouthTip(c)), 1.0, 99, [1150, 180], { dotC: '#E0A84E' }); counter(f => `${Math.round(36 * f)}+ <span class="amb">cm</span> teeth`, 2.2, 3.2, [160, 830], 84); } });
 S.b8s084 = B8({ id: 'b8s084', m: 'livyatan', L: 6, look: 'real', amp: .1, vx: .9, x: -3.2, ry: .1, pass: 'Swim test · <span class="amb">pass</span> · apex', passT: 2.6, world: { deep: true }, cam: { az: 28, el: -6, d: 7.2, lx: .2, dd: -1.6 },
@@ -1164,8 +1178,8 @@ S.b8s095 = B8({ id: 'b8s095', m: 'basilo', L: 9, look: 'fromX', x0: 2.2, inner: 
   setup: (c, st) => { st.w = wireOf(c, ['skin', 'skull', 'jaw_lower']); },
   act: (c, t, st) => st.w.forEach(({ w }) => w.material.opacity = .5 * ease((t - .2) / .6) * (1 - ease((t - 2.4) / 1))),
   after: () => counter(f => `${Math.round(15 + 3 * f)} <span class="amb">m</span>`, .6, 3.2, [1250, 820], 92) });
-S.b8s096 = B8({ id: 'b8s096', m: 'basilo', L: 9, look: 'real', amp: .1, vx: .2, ry: -.06, kick: 'Reconstruction', world: { deep: true, fog: .03 }, cam: { az: -10, el: -12, d: 3.4, lx: -.12, ly: -.04, dlx: .03 },
-  act: (c, t) => { const k = ease((t - 1.0) / .6) * (1 - ease((t - 3.6) / .6)); const l = c.userData.parts.hind_leg_L; if (l) { if (k > .002) setMask(c, 'sphere', { A: l.holder.localToWorld(l.c.clone()), p0: .7 * k, p1: .15 }); else c.userData.MU.uMode.value = 0; } },
+S.b8s096 = B8({ id: 'b8s096', soft: true, m: 'basilo', L: 9, look: 'real', amp: .1, vx: .2, ry: -.06, kick: 'Reconstruction', world: { deep: true, fog: .03 }, cam: { az: -10, el: -12, d: 3.4, lx: -.12, ly: -.04, dlx: .03 },
+  act: (c, t) => { const k = ease((t - 1.0) / .6) * (1 - ease((t - 3.6) / .6)); const l = c.userData.parts.hind_leg_L; if (l) { if (k > .002) setMask(c, 'sphere', { A: l.holder.localToWorld(l.c.clone()), p0: .7 * k, p1: .06 }); else c.userData.MU.uMode.value = 0; } },
   after: c => { tag('Legs under <span class="amb">60 cm</span>', partC(c, 'hind_leg_L'), 1.2, 99, [700, 850], { dotC: '#E0A84E' }); } });
 S.b8s098 = B8({ id: 'b8s098', m: 'basilo', L: 9, look: 'real', amp: .45, spd: 3, vx: 1.4, x: -6, ry: .05, kick: 'Reconstruction', world: { deep: true, fog: .03 }, cam: { az: -14, el: 8, d: 11, dlx: .25, daz: 26 },
   after: () => { stamp('Real build · <span class="amb">pass</span>', 1.6); stamp('Serpent · fail', 2.6, { top: '170px', fs: 34 }); } });
