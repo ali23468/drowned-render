@@ -1103,10 +1103,10 @@ S.b8s049 = B8({ id: 'b8s049', m: 'thalatto', L: 3.6, look: 'real', amp: .1, vx: 
   setup: (c, st) => { const m = patch(new THREE.MeshStandardMaterial({ color: 0x7c8676, roughness: .9, emissive: 0x16211e, emissiveIntensity: 1 }), { caust: 1.0, rim: .2 });   // 2026-12-28b: lit reef rock, was black blobs
     const rock = (r, sd) => { let g = new THREE.IcosahedronGeometry(r, 4); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g); const pa = g.attributes.position, v = new THREE.Vector3();
       for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i); const n = fbm2(v.x * 7 + sd, v.y * 7 + v.z * 5) + .35 * fbm2(v.x * 31 + sd, v.z * 31 - v.y * 17); v.multiplyScalar(.55 + .75 * n); v.y *= 1.1; pa.setXYZ(i, v.x, v.y, v.z); } g.computeVertexNormals(); return new THREE.Mesh(g, m); };
-    st.r1 = rock(.2, 3); st.r2 = rock(.18, 41); st.r1.scale.set(1, 1.2, .8); st.r2.scale.set(.9, 1.3, .8); scene.add(st.r1, st.r2); },
+    st.r1 = rock(.34, 3); st.r2 = rock(.34, 41); st.r1.scale.set(1.1, 2.4, 1.3); st.r2.scale.set(1.2, 2.6, 1.3); scene.add(st.r1, st.r2); },   // 2026-12-29: two tall reef slabs with a crack between (were floating blobs)
   act: (c, t, st) => { c.updateMatrixWorld(true); const tip0 = wpos(c, ...mouthTip(c)); const k = ease((t - .6) / 1.4) * (1 - ease((t - 3.4) / .9));
     c.position.x = -.2 + .45 * k; c.updateMatrixWorld(true); const g = tip0.clone().add(new THREE.Vector3(.3, 0, 0));
-    st.r1.position.set(g.x - .1, g.y + .22, g.z - .2); st.r2.position.set(g.x - .12, g.y - .21, g.z - .18); jawOpen(c, .12 * ease((t - 2.2) / .2) * (1 - ease((t - 2.7) / .2))); } });
+    st.r1.position.set(g.x + .12, g.y + .66, g.z - .22); st.r2.position.set(g.x + .1, g.y - .7, g.z - .2); jawOpen(c, .12 * ease((t - 2.2) / .2) * (1 - ease((t - 2.7) / .2))); } });
 S.b8s053 = B8({ id: 'b8s053', m: 'thalatto', L: 3.6, look: 'real', amp: .3, vx: .55, x: -1.6, ry: .06, pass: true, passT: 1.6, world: { deep: false }, cam: { az: -12, el: 10, d: 3.6, dlx: .2 },
   act: (c, t) => { lens.uniforms.sat.value = .92 * (1 - ease((t - 3.2) / 1.4)); } });
 // 06 ICHTHYOSAUR (dorsal fin + clean belly, 2026-12-28 model)
