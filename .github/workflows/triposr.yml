@@ -1,0 +1,51 @@
+name: triposr
+run-name: triposr ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {required: true, type: string}
+      res: {required: false, type: string, default: "256"}
+      img_b64: {required: true, type: string}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - name: deps
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q omegaconf einops "transformers==4.35.0" trimesh rembg onnxruntime huggingface-hub scikit-image pillow
+          git clone -q --depth 1 https://github.com/VAST-AI-Research/TripoSR
+      - name: run
+        env: {IMG: "${{ inputs.img_b64 }}", RES: "${{ inputs.res }}"}
+        run: |
+          mkdir out; echo "$IMG" | base64 -d > in.jpg; nproc; free -g
+          cat > run.py <<'PY'
+          import sys, time, types, os, numpy as np, torch
+          from skimage import measure
+          def mc(f, t):
+              v, fa, _, _ = measure.marching_cubes(f.detach().cpu().numpy(), t)
+              return torch.from_numpy(v.copy()).float(), torch.from_numpy(fa.copy().astype(np.int64))
+          m = types.ModuleType("torchmcubes"); m.marching_cubes = mc; sys.modules["torchmcubes"] = m
+          sys.path.insert(0, "TripoSR")
+          from PIL import Image; import rembg
+          from tsr.system import TSR
+          from tsr.utils import remove_background, resize_foreground
+          t0 = time.time()
+          model = TSR.from_pretrained("stabilityai/TripoSR", config_name="config.yaml", weight_name="model.ckpt")
+          model.renderer.set_chunk_size(8192); print("load_s", round(time.time()-t0, 1), flush=True)
+          img = remove_background(Image.open("in.jpg").convert("RGB"), rembg.new_session()); img = resize_foreground(img, 0.85)
+          a = np.array(img).astype(np.float32)/255.0; a = a[:,:,:3]*a[:,:,3:4] + (1-a[:,:,3:4])*0.5
+          img = Image.fromarray((a*255).astype(np.uint8)); img.save("out/input_proc.png")
+          t1 = time.time()
+          with torch.no_grad(): codes = model([img], device="cpu")
+          print("encode_s", round(time.time()-t1, 1), flush=True); t2 = time.time()
+          ms = model.extract_mesh(codes, True, resolution=int(os.environ.get("RES", "256")))
+          ms[0].export("out/mesh.glb"); ms[0].export("out/mesh.obj")
+          print("mesh_s", round(time.time()-t2, 1), "infer_total_s", round(time.time()-t1, 1), "verts", len(ms[0].vertices), "faces", len(ms[0].faces), flush=True)
+          PY
+          /usr/bin/time -v python run.py 2>&1 | tee out/log.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: "triposr-${{ inputs.tag }}", path: out, retention-days: 1}
