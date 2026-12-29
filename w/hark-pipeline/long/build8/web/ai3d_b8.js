@@ -544,7 +544,7 @@ async function loadAI3D(name, L, o = {}) {
     const g = new THREE.ExtrudeGeometry(sh, { depth: .004, bevelEnabled: true, bevelThickness: .002, bevelSize: .002, bevelSegments: 1, curveSegments: 8 });
     g.translate(0, 0, -.002); g.rotateX(Math.PI / 2); g.translate(F.at[0], F.at[1], 0);
     const pa = g.attributes.position, uv = new Float32Array(pa.count * 2); for (let i = 0; i < pa.count; i++) { const [u, v] = uvOf(F.at[0] + .02, F.at[1]); uv[i * 2] = u; uv[i * 2 + 1] = v; }
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pa.count * 3).fill(1), 3)); setAU(g); g.computeBoundingSphere();
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pa.count * 3).fill(.42), 3)); setAU(g); g.computeBoundingSphere();   // 2026-12-28c: flukes read as a white stick
     const holder = new THREE.Group(); holder.name = 'flukes'; const mesh = new THREE.Mesh(g, mats.fin); mesh.castShadow = true; holder.add(mesh);
     const xr = new THREE.Mesh(g, xrayMat2(0x2EE6C5, MU, { fill: .05, pw: 2.2, I: .7, vert })); holder.add(xr); xrs.push(xr); grp.add(holder);
     parts.flukes = { holder, mesh, xr, kind: 'fin', c: g.boundingSphere.center.clone() }; }
@@ -599,6 +599,13 @@ async function loadAI3D(name, L, o = {}) {
       e.position.set(v[0], v[1], v[2]); e.scale.set(v[3], v[4], v[5]); e.name = k; setAU(e.geometry, cl(v[0] + .5)); org.add(e); }
     grp.add(org); const k0 = Object.keys(J.organs)[0]; parts.organs = { holder: org, kind: 'inner', c: new THREE.Vector3(J.organs[k0][0], J.organs[k0][1], 0), xrs: org.children }; }
   grp.userData = { parts, J, L, mats, MU, xrs, jaw: grp.getObjectByName('jaw_lower'), name, top };
+  // 2026-12-28c anatomy audit: thalattosaur texture already carries its eye; the procedural eye globes hung below the jaw
+  if (name === 'thalatto') ['eye_L', 'eye_R'].forEach(n => { const e = grp.getObjectByName(n); if (e) e.visible = false; });
+  // trilobite antennae (one pair from under the cephalon front; NHM / AMNH reconstructions)
+  if (name === 'trilo' && parts.cephalon?.mesh) { const g0 = parts.cephalon.mesh.geometry; g0.computeBoundingBox(); const bb = g0.boundingBox;
+    const fx = bb.max.x - .07, yy = bb.min.y + .01, hw = (bb.max.z - bb.min.z) * .12;
+    for (const sd of [1, -1]) { const cv = new THREE.CatmullRomCurve3([new THREE.Vector3(fx - .03, yy, sd * hw), new THREE.Vector3(fx + .06, yy + .004, sd * hw * 1.3), new THREE.Vector3(fx + .17, yy + .008, sd * hw * 2.0), new THREE.Vector3(fx + .27, yy + .006, sd * hw * 3.0)]);
+      const am = new THREE.Mesh(new THREE.TubeGeometry(cv, 40, .0035, 6, false), new THREE.MeshStandardMaterial({ color: 0x5f5a4c, roughness: .7 })); am.name = 'antenna'; am.castShadow = true; parts.cephalon.holder.add(am); } }
   setLook(grp, 0); return grp;
 }
 // look: k 0 = realistic, 1 = x-ray (global crossfade); inner = internals glow; keepArmour = plates stay real (exploded view)
@@ -1167,12 +1174,12 @@ function chainShot(o) { return async () => {
       b.rotation.set(0, .02 * Math.sin(t + i), sep * .2 * (i % 2 ? 1 : -1)); swimAI(b, t + i * .7, { amp: o.split ? .12 : .06, spd: 2 }); setLook(b, o.real ? 0 : 1, o.real ? 0 : .35); });
     const az = (o.az ?? 28) * D2R, dd = (o.d ?? 12) - 2 * k, tg = new THREE.Vector3(mid.x + (o.tx ?? 4) - 1.5 * k, 0, mid.z);
     rig.from.set(tg.x + Math.sin(az) * dd, .8 + .4 * k, tg.z + Math.cos(az) * dd); rig.to.copy(rig.from); rig.look.copy(tg); focusOn(tg); });
-  kicker(o.kick ?? 'Reconstruction · 1845 mount', .2);
+  kicker(o.kick ?? 'The 1845 fake mount', .2);
   if (o.add) counter(f => `Skeletons: <span class="amb">${Math.max(1, Math.ceil(N * f))}</span>`, .2, D - 1.2, [1180, 180], 80);
   if (o.label) stamp(o.label, o.labelT ?? 1.4);
 }; }
-S.b8s087 = chainShot({ add: true, n: 5, kick: 'Reconstruction · building the serpent' });
-S.b8s088 = chainShot({ n: 5, label: '“Hydrarchos” · <span class="amb">1845 mount</span>', az: -26, tx: -3, d: 11 });
+S.b8s087 = chainShot({ add: true, n: 5, kick: 'The 1845 fake · built from several skeletons' });
+S.b8s088 = chainShot({ n: 5, label: '“Hydrarchos” · <span class="amb">1845 fake mount</span>', az: -26, tx: -3, d: 11 });
 S.b8s092 = chainShot({ n: 5, split: true, colour: true, label: 'Five animals, <span class="amb">not one</span>', labelT: 2.2, az: 14, tx: 0, d: 16, kick: 'Reconstruction · the fake taken apart' });
 S.b8s095 = B8({ id: 'b8s095', m: 'basilo', L: 9, look: 'fromX', x0: 2.2, inner: .3, bloom: .16, amp: .1, vx: .1, ry: -.05, kick: 'Reconstruction · the real animal', world: { deep: true, fog: .03 }, cam: { az: 10, el: 6, d: 9.5, daz: -8, dd: -1 },
   setup: (c, st) => { st.w = wireOf(c, ['skin', 'skull', 'jaw_lower']); },
@@ -1194,11 +1201,30 @@ S.b8s103 = B8({ id: 'b8s103', m: 'livyatan', L: 6, look: 'real', amp: .12, vx: .
 
 S.test = S.v4s109;
 
+// ===== 2026-12-28 anatomy audit views (not production): S.audit with P.m = model, P.x = 1 for x-ray =====
+S.cutout = async () => {   // 2026-12-28: green-screen side view of an audited model, for 2D boards (keyed to alpha in ffmpeg)
+  scene.fog.density = 0; scene.background.set(0x00ff00); bloom.strength = 0; lens.uniforms.vig.value = 0; lens.uniforms.gr && (lens.uniforms.gr.value = 0);
+  const m = P.m || 'dunk', L = { dunk: 4.4, cocco: 2.4, trilo: 3, thalatto: 3.6, ichthy: 4.8, dorudon: 5, basilo: 9, livyatan: 6 }[m];
+  const c = await loadAI3D(m, L); scene.add(c); c.position.set(0, 0, -1.5); const top = c.userData.top; c.visible = !P.plate;
+  upd.push(t => { setLook(c, P.x ? 1 : 0, P.x ? .45 : 0); swimAI(c, 0, { amp: 0 }); c.updateMatrixWorld(true); const tgt = wpos(c, 0, 0); const d = L * (top ? 1.3 : 1.2);
+    if (top) rig.from.set(tgt.x, tgt.y + d, tgt.z + .001); else rig.from.set(tgt.x, tgt.y, tgt.z + d); rig.to.copy(rig.from); rig.look.copy(tgt); rig.lookTo = null; focusOn(tgt); });
+};
+S.audit = async () => {
+  b8World({ deep: true, school: false, rays: .08 }); const m = P.m || 'dunk', L = { dunk: 4.4, cocco: 2.4, trilo: 3, thalatto: 3.6, ichthy: 4.8, dorudon: 5, basilo: 9, livyatan: 6 }[m];
+  const c = await loadAI3D(m, L); scene.add(c); c.position.set(0, 0, -1.5); bloom.strength = .12;
+  const top = c.userData.top;
+  upd.push(t => { setLook(c, P.x ? 1 : 0, P.x ? .45 : 0); swimAI(c, 0, { amp: 0 }); c.updateMatrixWorld(true);
+    const tgt = wpos(c, 0, 0); const d = L * (top ? 1.55 : 1.45);
+    if (top) rig.from.set(tgt.x, tgt.y + d, tgt.z + .001); else rig.from.set(tgt.x, tgt.y + (P.el || 0), tgt.z + d);
+    rig.to.copy(rig.from); rig.look.copy(tgt); rig.lookTo = null; focusOn(tgt); });
+};
+
 await (S[P.id] || S.test)();
 await document.fonts.ready;
 U.uTime.value = 0; camAt(0); upd.forEach(f => f(0)); composer.render();
 if (P.angcheck) { const n = Math.round(P.dur * FPS); for (let i = 0; i < n; i += 3) { const t = i / FPS; U.uTime.value = t + 3; upd.forEach(f => f(t)); camAt(t); guardCheck(); }
   console.log('ANGLES ' + GUARD.map(g => `${g.label}:${g.max.toFixed(1)}`).join(' ')); }
+
 window.__seek = async (i) => {
   const t = i / FPS; U.uTime.value = t + (P.t0 ?? 3); lens.uniforms.uTime.value = t;
   upd.forEach(f => f(t)); camAt(t); camera.updateMatrixWorld(); upd.forEach(f => f(t));
